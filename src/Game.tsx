@@ -9,8 +9,8 @@ import { isValidPlayerName, loadLeaderboard, saveScore, LEADERBOARD_STORAGE_KEY 
 import { getResultTier, summarizeRatings } from './resultPresentation'
 import { getKeyboardAction } from './keyboardShortcuts'
 import { createReplayClock, getReplayElapsed, REPLAY_DURATION_SECONDS, resetReplayClock } from './replayClock'
+import { createLanguageHashUrl, getLanguageFromUrl, subscribeToUrlLanguageChanges, type Language } from './urlLanguage'
 
-type Language = 'en' | 'jp'
 type Answer = { choice: number | null; seconds: number; correct: boolean; points: number; combo: number }
 const text = (lang: Language, en: string, jp: string) => lang === 'en' ? en : jp
 const credits = (value: number) => new Intl.NumberFormat('en-US').format(value)
@@ -67,7 +67,7 @@ function Map({ scenario, replay, lang, elapsed }: { scenario: Scenario; replay: 
 }
 
 function App() {
-  const [lang, setLang] = useState<Language>('en')
+  const [lang, setLang] = useState<Language>(() => getLanguageFromUrl(window.location.href))
   const [muted, setMuted] = useState(false)
   const [screen, setScreen] = useState<'start' | 'play' | 'results'>('start')
   const [index, setIndex] = useState(0)
@@ -91,6 +91,7 @@ function App() {
   const t = (en: string, jp: string) => text(lang, en, jp)
 
   useEffect(() => { document.documentElement.lang = lang === 'jp' ? 'ja' : 'en' }, [lang])
+  useEffect(() => subscribeToUrlLanguageChanges(window, setLang), [])
   useEffect(() => {
     if (screen !== 'play') return
     const timer = window.setInterval(() => {
@@ -126,6 +127,11 @@ function App() {
     setIndex(nextIndex); setStarted(time); setNow(time); setReplay(0); setAnimationElapsed(0); setScreen('play')
   }
   function start() { setAnswers([]); setRegistered(false); setResultMessage(''); startRound(0) }
+  function changeLanguage(language: Language) {
+    setLang(language)
+    if (window.location.hash === `#${language}`) return
+    window.history.pushState(window.history.state, '', createLanguageHashUrl(window.location.href, language))
+  }
   function answer(choice: number) {
     if (screen !== 'play' || locked.current) return
     const seconds = LIMIT - remainingAnswerTime(started, Date.now())
@@ -201,7 +207,7 @@ function App() {
   }
 
   return <div className="app-shell">
-    <header className="header"><div className="brand"><div className="brand-mark"><span /></div><div><strong>CALL<span> / </span>CLUTCH</strong><small>CLOUD9 × JETBRAINS</small></div></div><div className="header-right"><div className="controls" aria-label={t('Language', '言語')}><button aria-pressed={lang === 'en'} onClick={() => setLang('en')}>EN</button><button aria-pressed={lang === 'jp'} onClick={() => setLang('jp')}>JP</button></div><button className="replay" onClick={() => setMuted(!muted)} aria-pressed={muted}>{muted ? t('Sound off', '消音中') : t('Sound on', '音声オン')}</button></div></header>
+    <header className="header"><div className="brand"><div className="brand-mark"><span /></div><div><strong>CALL<span> / </span>CLUTCH</strong><small>CLOUD9 × JETBRAINS</small></div></div><div className="header-right"><div className="controls" aria-label={t('Language', '言語')}><button aria-pressed={lang === 'en'} onClick={() => changeLanguage('en')}>EN</button><button aria-pressed={lang === 'jp'} onClick={() => changeLanguage('jp')}>JP</button></div><button className="replay" onClick={() => setMuted(!muted)} aria-pressed={muted}>{muted ? t('Sound off', '消音中') : t('Sound on', '音声オン')}</button></div></header>
     <div className="desktop-recommendation" role="note">{t('Best played on a desktop browser', 'PCブラウザでのプレイを推奨します')}</div>
     <main className="main">
       {screen === 'start' ? <section className="start-screen panel"><div className="eyebrow">CLOUD9 × JETBRAINS / HACKATHON</div><h1>{t('READ THE MAP.', 'マップを読み、')}<br /><em>{t('MAKE THE CALL.', '勝利をコール。')}</em></h1><p>{t('Five scenarios. Three seconds to observe, then fifteen seconds to decide.', '全5シナリオ。3秒間の観察後、15秒以内に判断しよう。')}</p><div className="rules"><div><strong>01 / {t('OBSERVE', '観察')}</strong><span>{t('Observe the map for 3 seconds. The timer is paused, and you can still answer.', '最初の3秒間はタイマーが停止します。観察中も回答できます。')}</span></div><div><strong>02 / {t('DECIDE', '判断')}</strong><span>{t('After observation, choose within 15 seconds. Replays do not reset the timer or observation phase. Optimal and viable calls earn a speed bonus and count toward accuracy.', '観察後15秒以内に回答。リプレイしても時間や観察フェーズは戻りません。最適・次善の判断で速度ボーナスを獲得し、正答率に算入します。')}</span></div><div><strong>03 / {t('CONTROLS', '操作')}</strong><span>{t('1–4: answer · R: replay · Enter: next', '1〜4：回答 · R：リプレイ · Enter：次へ')}</span></div></div><button className="primary-button" onClick={start}>{t('START CHALLENGE', 'チャレンジ開始')} <span>→</span></button></section> : screen === 'results' ? <section className="results panel">
