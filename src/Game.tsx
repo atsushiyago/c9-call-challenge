@@ -5,8 +5,9 @@ import { playCue } from './audio'
 import { createCountdownStartGate } from './countdownCue'
 import { ANSWER_TIME_LIMIT as LIMIT, OBSERVATION_TIME, calculateScore, remainingAnswerTime } from './gameLogic'
 import { mapPosition, mapSvgPosition, markerPosition } from './mapCoordinates'
-import { formatAverageTime, isValidPlayerName, loadLeaderboard, saveScore, subscribeToLeaderboard, LEADERBOARD_STORAGE_KEY } from './leaderboard'
+import { isValidPlayerName, loadLeaderboard, saveScore, subscribeToLeaderboard, LEADERBOARD_STORAGE_KEY } from './leaderboard'
 import { getResultTier, summarizeRatings } from './resultPresentation'
+import { createScoreRegistrationGate, getResultLeaderboardRows } from './resultLeaderboard'
 import { getKeyboardAction } from './keyboardShortcuts'
 import { createReplayClock, getReplayElapsed, REPLAY_DURATION_SECONDS, resetReplayClock } from './replayClock'
 import { createIdleResetController } from './idleReset'
@@ -82,10 +83,12 @@ function App() {
   const [leaderboard, setLeaderboard] = useState(loadLeaderboard)
   const [playerName, setPlayerName] = useState('')
   const [registered, setRegistered] = useState(false)
+  const [registrationStatus, setRegistrationStatus] = useState<'saved' | 'unavailable' | null>(null)
   const [resultMessage, setResultMessage] = useState('')
   const [autoResetEnabled, setAutoResetEnabled] = useState(true)
   const [idleSeconds, setIdleSeconds] = useState<number | null>(null)
   const locked = useRef(false)
+  const registrationGate = useRef(createScoreRegistrationGate())
   const lastTick = useRef(0)
   const countdownStartGate = useRef(createCountdownStartGate(OBSERVATION_TIME * 1000))
   const animationClock = useRef(createReplayClock(0))
@@ -101,7 +104,8 @@ function App() {
     countdownStartGate.current = createCountdownStartGate(OBSERVATION_TIME * 1000)
     animationClock.current = resetReplayClock(animationClock.current, Date.now())
     setScreen('start'); setIndex(0); setAnswers([]); setStarted(0); setNow(0); setReplay(0); setAnimationElapsed(0)
-    setPlayerName(''); setRegistered(false); setResultMessage(''); setLeaderboard(loadLeaderboard())
+    registrationGate.current.reset()
+    setPlayerName(''); setRegistered(false); setRegistrationStatus(null); setResultMessage(''); setLeaderboard(loadLeaderboard())
   }, [])
 
   useEffect(() => { document.documentElement.lang = lang === 'jp' ? 'ja' : 'en' }, [lang])
@@ -148,7 +152,8 @@ function App() {
     setIndex(nextIndex); setStarted(time); setNow(time); setReplay(0); setAnimationElapsed(0); setScreen('play')
   }
   function start() {
-    setAnswers([]); setRegistered(false); setResultMessage(''); setPlayerName('')
+    registrationGate.current.reset()
+    setAnswers([]); setRegistered(false); setRegistrationStatus(null); setResultMessage(''); setPlayerName('')
     startRound(0)
   }
   function changeLanguage(language: Language) {
@@ -222,15 +227,18 @@ function App() {
     catch { setResultMessage(t('Copy failed. Please allow clipboard access.', 'コピーできませんでした。クリップボードへのアクセスを確認してください。')) }
   }
   function registerScore() {
-    if (!isValidPlayerName(playerName) || registered) return
-    const updated = saveScore(playerName, total, accuracy, average)
-    setLeaderboard(updated)
-    setRegistered(true)
-    try {
-      if (localStorage.getItem(LEADERBOARD_STORAGE_KEY) !== JSON.stringify(updated)) throw new Error('Storage unavailable')
-      setResultMessage(t('Score registered locally.', 'スコアをこのブラウザに登録しました。'))
-    } catch { setResultMessage(t('Storage unavailable: ranking is only visible for this session.', '保存できませんでした。ランキングはこのセッションのみ表示されます。')) }
+    if (!isValidPlayerName(playerName)) return
+    registrationGate.current.run(() => {
+      const updated = saveScore(playerName, total, accuracy, average)
+      setLeaderboard(updated)
+      setRegistered(true)
+      try {
+        if (localStorage.getItem(LEADERBOARD_STORAGE_KEY) !== JSON.stringify(updated)) throw new Error('Storage unavailable')
+        setRegistrationStatus('saved')
+      } catch { setRegistrationStatus('unavailable') }
+    })
   }
+  const resultLeaderboardRows = getResultLeaderboardRows(leaderboard)
 
   return <div className={`app-shell${view === 'leaderboard' ? ' booth-shell' : ''}`}>
     <header className="header"><div className="brand"><div className="brand-mark"><span /></div><div><strong>CALL<span> / </span>CLUTCH</strong><small>CLOUD9 × JETBRAINS</small></div></div><div className="header-right"><div className="controls" aria-label={t('Language', '言語')}><button aria-pressed={lang === 'en'} onClick={() => changeLanguage('en')}>EN</button><button aria-pressed={lang === 'jp'} onClick={() => changeLanguage('jp')}>JP</button></div>{view === 'game' && <button className="replay" onClick={() => setMuted(!muted)} aria-pressed={muted}>{muted ? t('Sound off', '消音中') : t('Sound on', '音声オン')}</button>}</div></header>
@@ -251,7 +259,7 @@ function App() {
         </div>
         <p className="result-source">{resultSource}</p>
         <div className="style-result"><small>{t('TACTICAL TYPE', '戦術タイプ診断')}</small><h2>{style}</h2><p>{correctCount >= 4 ? t('You read the situation and guide your team.', '状況を読み、チームを導く判断が光ります。') : average < 4 ? t('You make quick decisions. Remember to check the details.', '素早い判断が持ち味。情報の確認も忘れずに。') : t('You take time to assess. Keep practicing your reads.', '状況を見極める姿勢が持ち味。経験を重ねて判断を磨こう。')}</p></div>
-        <div className="leaderboard"><h2>{t('EVENT LEADERBOARD / LOCAL TOP 5', 'イベントランキング / ローカル上位5名')}</h2><form onSubmit={event => { event.preventDefault(); registerScore() }}><input aria-label={t('Player name', 'プレイヤー名')} placeholder={t('Player name', 'プレイヤー名')} maxLength={24} value={playerName} onChange={event => setPlayerName(event.target.value)} disabled={registered} /><button className="primary-button" disabled={registered || !isValidPlayerName(playerName)}>{t('REGISTER', '登録')}</button></form>{leaderboard.length ? <ol>{leaderboard.map((entry, i) => <li key={i}>{entry.name}<span>{entry.score} PTS / {formatAverageTime(entry.averageTime)}</span></li>)}</ol> : <p className="result-message">{t('No scores yet.', 'まだスコアがありません。')}</p>}</div>
+        <div className="leaderboard"><h2>{t('EVENT LEADERBOARD / LOCAL TOP 5', 'イベントランキング / ローカル上位5名')}</h2>{registered ? <p className="registration-complete" role="status">{registrationStatus === 'saved' ? t('Score registered locally.', 'スコアをこのブラウザに登録しました。') : t('Storage unavailable: ranking is only visible for this session.', '保存できませんでした。ランキングはこのセッションのみ表示されます。')}</p> : <form onSubmit={event => { event.preventDefault(); registerScore() }}><input aria-label={t('Player name', 'プレイヤー名')} placeholder={t('Player name', 'プレイヤー名')} maxLength={24} value={playerName} onChange={event => setPlayerName(event.target.value)} /><button className="primary-button" disabled={!isValidPlayerName(playerName)}>{t('REGISTER', '登録')}</button></form>}{leaderboard.length ? <ol>{resultLeaderboardRows.map(row => <li key={row.rank}><span className="leaderboard-rank">{row.rank}</span><span className="leaderboard-name">{row.name}</span><span className="leaderboard-score">{row.score}</span></li>)}</ol> : <p className="result-message">{t('No scores yet.', 'まだスコアがありません。')}</p>}</div>
         <div className="result-idle-tools"><label><input type="checkbox" checked={autoResetEnabled} onChange={event => setAutoResetEnabled(event.target.checked)} /> {t('Auto-return enabled', '自動リセットを有効化')}</label>{activeIdleSeconds !== null && <span aria-live="polite">{t(`Back to title in ${activeIdleSeconds}s (activity extends)`, `操作がなければ${activeIdleSeconds}秒後にタイトルへ戻ります（操作で延長）`)}</span>}</div>
         <div className="result-actions"><button className="replay" onClick={() => void copyResult()}>{t('COPY RESULT', '結果をコピー')}</button><button className="replay" onClick={resetToTitle}>{t('BACK TO TITLE', 'タイトルへ戻る')}</button><button className="primary-button" onClick={start}>{t('PLAY AGAIN', 'もう一度挑戦')} →</button><a className="booth-open-link" href={createLeaderboardUrl(window.location.href, lang)} target="_blank" rel="noopener noreferrer">{t('OPEN BOOTH DISPLAY ↗', 'ブース用ランキング画面を開く ↗')}</a></div><p className="result-message" role="status">{resultMessage}</p>
       </section> : <>
