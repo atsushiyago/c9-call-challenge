@@ -104,14 +104,14 @@ function updateParticipant(current, part, at, observations) {
   }
 }
 
-function updateSpike(current, event) {
+function updateCore(current, event) {
   const type = event.type
   if ((type === 'player-pickedUp-item' || type === 'player-dropped-item') && event.target?.id === 'spike') {
-    current.spike = { status: type === 'player-pickedUp-item' ? 'carried' : 'dropped', carrier: type === 'player-pickedUp-item' ? event.actor?.state?.name ?? null : null, position: normalize(event.actor?.state?.game?.position, current.bounds) }
+    current.core = { status: type === 'player-pickedUp-item' ? 'carried' : 'dropped', carrier: type === 'player-pickedUp-item' ? event.actor?.state?.name ?? null : null, position: normalize(event.actor?.state?.game?.position, current.bounds) }
   } else if (type === 'player-completed-plantBomb') {
-    current.spike = { status: 'planted', carrier: null, position: normalize(event.actor?.state?.game?.position, current.bounds) }
+    current.core = { status: 'planted', carrier: null, position: normalize(event.actor?.state?.game?.position, current.bounds) }
   } else if (type === 'player-completed-defuseBomb' || type === 'player-completed-explodeBomb') {
-    current.spike = { ...current.spike, status: type === 'player-completed-defuseBomb' ? 'defused' : 'exploded', carrier: null }
+    current.core = { ...current.core, status: type === 'player-completed-defuseBomb' ? 'defused' : 'exploded', carrier: null }
   }
 }
 
@@ -173,7 +173,7 @@ function summarizeParticipant(current, part) {
 function recordCategory(item) {
   if (item.type === 'player-completed-plantBomb') return 'planted'
   if (item.type === 'player-dropped-item' && item.itemId === 'spike') return 'dropped'
-  if (item.type === 'player-pickedUp-item' && item.itemId === 'spike' && item.spikeBefore === 'dropped') return 'recovered'
+  if (item.type === 'player-pickedUp-item' && item.itemId === 'spike' && item.coreBefore === 'dropped') return 'recovered'
   if (item.type !== 'player-killed-player') return null
   const { ally, enemy } = item.aliveCounts
   if (Number.isInteger(ally) && Number.isInteger(enemy) && ally - enemy >= 2 && enemy > 0) return 'ally_advantage'
@@ -235,8 +235,8 @@ function buildCandidate(current, item, category, roundWinner, winType) {
     at: item.at,
     sequence: item.sequence,
     clock: item.clock,
-    phase: ['planted', 'defused', 'exploded'].includes(item.spikeStatus) ? 'post-plant' : 'pre-plant',
-    spike: item.spikeStatus,
+    phase: ['planted', 'defused', 'exploded'].includes(item.coreStatus) ? 'post-plant' : 'pre-plant',
+    core: item.coreStatus,
     alive: counts,
     coordinatePlayers: coords,
     roundStartEconomy: economy,
@@ -245,12 +245,12 @@ function buildCandidate(current, item, category, roundWinner, winType) {
   return {
     category,
     score: Math.min(coords.ally, coords.enemy) * 10 + markerList.length * 2 + sampled.length + movingPlayers.length,
-    matchMeta: { seriesId: series.series_id, event: series.event, stage: series.stage, scheduledStart: series.scheduled_start, gameId: current.gameId, map: current.map, round: current.round, teams: series.teams, windowEnd: item.at, mapWinner: current.teams.find(team => team.id === gameMeta?.winner_team_id)?.name ?? null, sessionValid: gameMeta?.session_valid === 'True' ? true : gameMeta?.session_valid === 'False' ? false : null },
+    matchMeta: { seriesId: series.series_id, event: series.event, stage: series.stage, scheduledStart: series.scheduled_start, gameId: current.gameId, map: 'SECTOR-H', round: current.round, teams: series.teams, windowEnd: item.at, mapWinner: current.teams.find(team => team.id === gameMeta?.winner_team_id)?.name ?? null, sessionValid: gameMeta?.session_valid === 'True' ? true : gameMeta?.session_valid === 'False' ? false : null },
     decisionState,
     stateTimeline: sampled.map(sample => ({ t: Math.round((sample.time - start) / 10) / 100, sequence: sample.sequence, playerCoordinates: [...sample.positions.values()].filter(player => sample.aliveById.get(player.id) === true).map(({ id, label, team, position }) => ({ id, label, team, position })) })),
     markers: markerList.map(({ team, label, waypoints }) => ({ team, label, waypoints })),
     movement: { playerCount: movingPlayers.length, players: movingPlayers.map(marker => marker.label) },
-    events: windowEvents.map(event => ({ t: (Date.parse(event.at) - start) / 1000, sequence: event.sequence, type: event.type, ability: event.ability, participants: event.participants })),
+    events: windowEvents.map(event => ({ t: (Date.parse(event.at) - start) / 1000, sequence: event.sequence, type: event.type, ability: event.ability, participants: event.participants, objectiveId: event.itemId === 'spike' ? 'core' : event.itemId, coreBefore: event.coreBefore, coreStatus: event.coreStatus })),
     economy: { roundStart: economy, observedAt: current.roundStartEconomyObservedAt },
     clock: { remainingSeconds: item.clock.currentSeconds, observedAt: item.clock.observedAt, phase: decisionState.phase },
     roundResult: { winner: roundWinner, winType },
@@ -283,7 +283,7 @@ for await (const line of lines) {
         continue
       }
       c9 = startGame.teams?.find(team => team.name === 'Cloud9')?.id
-      if (!c9 || startGame.teams.length !== 2) throw new Error('Could not identify both teams in the Fracture game state')
+      if (!c9 || startGame.teams.length !== 2) throw new Error('Could not identify both teams in the selected map state')
       const players = new Map(startGame.teams.flatMap(team => (team.players ?? []).map(player => [player.id, {
         teamId: team.id,
         label: player.name,
@@ -305,7 +305,7 @@ for await (const line of lines) {
         roundStartEconomy: null,
         roundStartEconomyObservedAt: null,
         roundStartEconomyOrder: null,
-        spike: { status: null, carrier: null, position: null },
+        core: { status: null, carrier: null, position: null },
         clock: null,
         events: [],
         snapshots: [],
@@ -315,7 +315,7 @@ for await (const line of lines) {
     const at = envelope.occurredAt
     const states = stateGames(event).filter(state => !state.id || state.id === current.gameId)
     const observations = new Map()
-    const spikeBefore = current.spike.status
+    const coreBefore = current.core.status
     for (const state of states) {
       for (const team of state.teams) for (const player of team.players ?? []) updatePlayer(current, player, team.id, at, observations)
     }
@@ -324,7 +324,7 @@ for await (const line of lines) {
     updateClock(current, event, states, at)
     updateRoundStartEconomy(current, event, states, at, order)
     synchronizeSameTimestampClock(current, at)
-    updateSpike(current, event)
+    updateCore(current, event)
     const time = Date.parse(at)
     if (Number.isFinite(time)) current.snapshots.push({
       time,
@@ -343,8 +343,8 @@ for await (const line of lines) {
         ability: event.type === 'player-used-ability' ? event.target?.state?.name ?? event.target?.id ?? null : null,
         participants,
         itemId: event.target?.type === 'item' ? event.target.id : null,
-        spikeBefore,
-        spikeStatus: current.spike.status,
+        coreBefore,
+        coreStatus: current.core.status,
         aliveCounts: aliveCounts(current),
         aliveById: new Map([...current.players].map(([id, player]) => [id, player.alive])),
         clock: current.clock ? { ...current.clock } : null,
@@ -392,16 +392,16 @@ function select(chosen, score) {
   }
 }
 select([], 0)
-if (!scenarios) throw new Error('Could not select five qualifying categories from distinct Fracture rounds')
+if (!scenarios) throw new Error('Could not select five qualifying categories from distinct SECTOR-H rounds')
 await writeFile(output, JSON.stringify({
   notice: 'Local hackathon use only. Do not commit, publish, or redistribute this derived data.',
   coordinates: 'Observed player coordinates normalized to 0..1; x increases with source x, y is inverted for screen coordinates. Waypoints come only from observed snapshots; positions outside map bounds are not clamped.',
-  limitations: 'Five-second pre-decision windows contain up to four timestamped observed snapshots. A scenario requires at least two living, positioned players per side, at least two sampled timestamps, and observed movement. Economy is the team aggregate captured at the post-purchase game clock reset to 100 seconds (or a complete player sum); clock values are the latest recorded currentSeconds with observation timestamps. Only decisions with 75 seconds or less remaining are selected. Phase reflects spike state at the decision point. Categories are plant, spike drop, pickup after a drop, and two-player alive-count advantages; selected rounds are distinct and all are from the first Fracture map of series 2748746.',
+  limitations: 'Five-second pre-decision windows contain up to four timestamped observed snapshots. A scenario requires at least two living, positioned players per side, at least two sampled timestamps, and observed movement. Economy is the team aggregate captured at the post-purchase game clock reset to 100 seconds (or a complete player sum); clock values are the latest recorded currentSeconds with observation timestamps. Only decisions with 75 seconds or less remaining are selected. Phase reflects core state at the decision point. Categories are plant, core drop, pickup after a drop, and two-player alive-count advantages; selected rounds are distinct and all are from the first SECTOR-H map of series 2748746.',
   scenarios,
 }, null, 2) + '\n')
 for (const scenario of scenarios) {
   const averageWaypoints = scenario.markers.reduce((sum, marker) => sum + marker.waypoints.length, 0) / scenario.markers.length
   const allyName = scenario.economy.roundStart.ally.name
   const enemyName = scenario.economy.roundStart.enemy.name
-  console.log(`Round ${scenario.matchMeta.round} | ${scenario.clock.remainingSeconds}s | spike ${scenario.decisionState.spike ?? 'unknown'} | alive ${allyName}/${enemyName} ${scenario.decisionState.alive.ally}/${scenario.decisionState.alive.enemy} | coordinates ${allyName}/${enemyName} ${scenario.decisionState.coordinatePlayers.ally}/${scenario.decisionState.coordinatePlayers.enemy} | avg waypoints ${averageWaypoints.toFixed(1)} | loadoutValue ${allyName}/${enemyName} ${scenario.economy.roundStart.ally.loadoutValue}/${scenario.economy.roundStart.enemy.loadoutValue} | winner ${scenario.roundResult.winner ?? 'unknown'}`)
+  console.log(`Round ${scenario.matchMeta.round} | ${scenario.clock.remainingSeconds}s | core ${scenario.decisionState.core ?? 'unknown'} | alive ${allyName}/${enemyName} ${scenario.decisionState.alive.ally}/${scenario.decisionState.alive.enemy} | coordinates ${allyName}/${enemyName} ${scenario.decisionState.coordinatePlayers.ally}/${scenario.decisionState.coordinatePlayers.enemy} | avg waypoints ${averageWaypoints.toFixed(1)} | loadoutValue ${allyName}/${enemyName} ${scenario.economy.roundStart.ally.loadoutValue}/${scenario.economy.roundStart.enemy.loadoutValue} | winner ${scenario.roundResult.winner ?? 'unknown'}`)
 }

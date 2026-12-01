@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MAP_INNER_LEFT, MAP_INNER_RIGHT, isPlayableMapPosition, mapPosition, mapSvgPosition, markerPosition } from '../src/mapCoordinates.ts'
 
-test('normalized match coordinates map west-to-east and fit the Fracture H-shaped walkable lanes', () => {
+test('normalized match coordinates map west-to-east and fit the H-shaped walkable lanes', () => {
   const west = mapPosition({ x: 0.5, y: 0 })
   const center = mapPosition({ x: 0.5, y: 0.5 })
   const east = mapPosition({ x: 0.5, y: 1 })

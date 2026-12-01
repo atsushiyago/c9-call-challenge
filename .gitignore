@@ -11,6 +11,8 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
 src/data/grid-extracted.json
 *.jsonl
 *.jsonl.zst
@@ -22,6 +24,7 @@ meta/games.csv
 .vscode/*
 !.vscode/extensions.json
 .idea
+.junie/
 .DS_Store
 *.suo
 *.ntvs*
